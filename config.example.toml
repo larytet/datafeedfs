@@ -5,6 +5,11 @@
 ssh_host = "user@pcap-host.example.com"
 # One pcap per trading day. {yyyy} {mm} {dd} are replaced; the same pattern, with wildcards, is used to discover the days.
 pcap_path = "/data/pcaps/{yyyy}/{mm}/{dd}/nasdaq_itch.pcap.xz"
+# Decode on the ssh host instead of here (default false): the decompressor and itch_tob run there, over ssh, and only the decoded records cross the link.
+# The datafeedfs binary and itch_tob are copied to <remote_dir> on the host (relative to its home) the first time. Same OS and CPU as this machine are required.
+# Worth it only when the host has spare cores: its single-threaded xz was 7x slower than xz -T0 on 16 local cores (see README, "Decoding on the pcap host").
+# remote_parse = true
+# remote_dir = ".cache/datafeedfs-remote"
 
 # Several venue feeds (one pcap per feed and day)? Use {feed} in pcap_path and declare each one; every feed gets its own directory, /<feed>/tick/...
 # [feeds.nasdaq_tv]

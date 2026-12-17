@@ -15,9 +15,11 @@ import (
 
 // RemoteConfig says where the pcap files are. An empty SSHHost means the local machine.
 type RemoteConfig struct {
-	SSHHost    string   `toml:"ssh_host"`
-	PcapPath   string   `toml:"pcap_path"` // one day's pcap with {yyyy} {mm} {dd} placeholders
-	SSHOptions []string `toml:"ssh_options"`
+	SSHHost     string   `toml:"ssh_host"`
+	PcapPath    string   `toml:"pcap_path"` // one day's pcap with {yyyy} {mm} {dd} placeholders
+	SSHOptions  []string `toml:"ssh_options"`
+	RemoteParse *bool    `toml:"remote_parse"` // decompress and decode on the ssh host, so only the decoded records cross the link (default false: it is faster only when the node has spare cores, see README; see remote.go)
+	RemoteDir   string   `toml:"remote_dir"`   // where on the ssh host the binaries are deployed, relative to its home directory (default .cache/datafeedfs-remote)
 }
 
 // ParserConfig is the command run once per pass with the pcap on stdin (see parsers/parse_nasdaq_itch.sh).
@@ -109,10 +111,12 @@ func (config *Config) Named() bool { return len(config.Feeds) != 1 || config.Fee
 
 // rawFeed is a [feeds.NAME] table. Every field is optional and defaults to the top-level [remote] and [parser].
 type rawFeed struct {
-	SSHHost    *string  `toml:"ssh_host"`
-	PcapPath   string   `toml:"pcap_path"`
-	SSHOptions []string `toml:"ssh_options"`
-	Parser     struct {
+	SSHHost     *string  `toml:"ssh_host"`
+	PcapPath    string   `toml:"pcap_path"`
+	SSHOptions  []string `toml:"ssh_options"`
+	RemoteParse *bool    `toml:"remote_parse"`
+	RemoteDir   string   `toml:"remote_dir"`
+	Parser      struct {
 		Command any            `toml:"command"`
 		Env     map[string]any `toml:"env"`
 	} `toml:"parser"`
@@ -195,6 +199,12 @@ func ParseConfig(data []byte, path string) (*Config, error) {
 		}
 		if entry.SSHOptions != nil {
 			feed.Remote.SSHOptions = entry.SSHOptions
+		}
+		if entry.RemoteParse != nil {
+			feed.Remote.RemoteParse = entry.RemoteParse
+		}
+		if entry.RemoteDir != "" {
+			feed.Remote.RemoteDir = entry.RemoteDir
 		}
 		command, err := parseCommand(entry.Parser.Command, path)
 		if err != nil {

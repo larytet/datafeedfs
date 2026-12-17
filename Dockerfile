@@ -4,7 +4,7 @@
 FROM debian:bookworm-slim AS parser-build
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY parsers/itch_tob.c /src/itch_tob.c
-RUN gcc -O2 -Wall -o /src/itch_tob /src/itch_tob.c
+RUN gcc -O2 -Wall -static -o /src/itch_tob /src/itch_tob.c
 
 FROM golang:1.26-bookworm AS go-build
 WORKDIR /src

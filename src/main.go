@@ -23,6 +23,9 @@ const usage = `usage: datafeedfs-go <command>
   days [--feed F] CONFIG                    print the trading days available on the ssh host
   feeds CONFIG                              print the configured feeds and the pcap path of each
   F is a [feeds.F] name; it is required when the configuration has feeds
+  remote-decode [--symbols-file F] -- ARGS  parser helper: run the decoder on the ssh host (see remote_parse); called by the bundled parser scripts
+  node-decode --pcap FILE [--symbols-stdin] -- ARGS
+                                            runs on the ssh host: decompress FILE and decode it with the itch_tob next to this binary
   ingest [--kind K] [--depth N] DAY SYMBOLS_FILE OUT_DIR
                                             parser helper: itch_tob records on stdin -> OUT_DIR/<SYMBOL>/<DAY>.parquet
 `
@@ -48,6 +51,10 @@ func openStore(path string) (*Store, error) {
 
 func run(command string, arguments []string) error {
 	switch command {
+	case "remote-decode":
+		return remoteDecode(arguments)
+	case "node-decode":
+		return nodeDecode(arguments)
 	case "ingest":
 		flags := flag.NewFlagSet("ingest", flag.ExitOnError)
 		kind := flags.String("kind", kindTick, "tick, orderbook or stream")

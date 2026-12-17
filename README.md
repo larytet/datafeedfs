@@ -206,6 +206,17 @@ Troubleshooting:
 | ssh errors in the logs | repeat step 2 from the host; the container uses the same key and `known_hosts` |
 | `open()` returns `EAGAIN` | `on_miss = "async"` is set: the extraction runs in the background, retry later or watch `/.status` |
 
+## Decoding on the pcap host
+
+By default the compressed pcap crosses ssh and is decoded where datafeedfs runs. With `remote_parse = true` (in `[remote]` or a `[feeds.NAME]`) the host decompresses and decodes
+instead, and only itch_tob's records cross the link: `ssh host "datafeedfs-go node-decode ..." | datafeedfs-go ingest`. The first pass copies the running `datafeedfs-go` and `itch_tob`
+to `remote_dir` (default `.cache/datafeedfs-remote`, relative to the ssh user's home, one subdirectory per build) and runs them with `nice`. This needs the same OS and CPU on both machines
+and a parser script that handles `DFS_REMOTE` (the bundled ones do); otherwise, or if the copy fails, it falls back to local decoding and retries after 5 minutes.
+
+It is off by default because it only pays when the host has cores to spare. Measured with one Nasdaq day (25 GB), SPY, decoding to 11:00: the link was about 1 Gbit/s (100 to 110 MB/s),
+decoding locally on 16 cores took 83 s (9 GiB over the link); on a 1-core host `xz` was the limit (91% of the core) and the same pass had not finished after 10 minutes.
+Over a link of that speed a compressed 25 GB day costs about 4 to 6 minutes of transfer however it is decoded.
+
 ## Concurrency and resources
 
 - Reading the pcap is the expensive part, and a pass costs the same for one symbol or for every symbol of the day. Requests for a day inside
@@ -300,6 +311,7 @@ Traces: a span `pass` per extraction pass (`kind`, `day`, `symbols.requested`, `
 | `DFS_MODE` | `list` (print the day's symbols, one per line) or `extract` |
 | `DFS_DATE` | trading day `YYYY-MM-DD` |
 | `DFS_PCAP_NAME` | file name on the host, to pick the decompressor |
+| `DFS_REMOTE` | set only with `remote_parse = true`: stdin is empty and the script calls `"$DFS_SELF" remote-decode -- ITCH_TOB_ARGS` (with `--symbols-file FILE` to send the symbols) instead of decompressing and decoding; `DFS_SELF`, `DFS_REMOTE_SSH`, `DFS_REMOTE_DIR`, `DFS_PCAP` are set for it. A parser opts in by mentioning `DFS_REMOTE` in its file |
 | `DFS_SYMBOLS_FILE` | extract: symbols to keep, one per line |
 | `DFS_KIND` | optional: `tick` (default), `orderbook` or `stream`, see above |
 | `DFS_DEPTH` | optional: levels per side of the `orderbook` kind (default 5; datafeedfs sets it from `[orderbook] depth`) |

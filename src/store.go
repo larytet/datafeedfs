@@ -72,6 +72,7 @@ type feedState struct {
 	daysLoaded  time.Time
 	symbols     []string
 	symbolSet   map[string]bool
+	remote      remoteState // the code deployed on the ssh host, for remote parse
 }
 
 // Store owns remote access, extraction scheduling and the on-disk cache:
@@ -285,7 +286,7 @@ func (store *Store) SymbolsForDay(feedName, day string) ([]string, error) {
 	return strings.Fields(string(data)), nil
 }
 
-// runPipeline runs "ssh cat <pcap> | parser" and returns the parser's stdout when capture is set.
+// runPipeline runs "ssh cat <pcap> | parser" (or the parser alone when the node decodes, see remote.go) and returns the parser's stdout when capture is set.
 func (store *Store) runPipeline(feedName, day, mode string, extraEnv map[string]string, capture bool) ([]byte, error) {
 	feed, err := store.feed(feedName)
 	if err != nil {
@@ -303,12 +304,18 @@ func (store *Store) runPipeline(feedName, day, mode string, extraEnv map[string]
 	}
 	defer logFile.Close()
 
-	source := feed.remoteCommand("cat " + shellQuote(pcap))
-	source.Stderr = logFile
 	parser := exec.Command(feed.Parser.Command[0], feed.Parser.Command[1:]...)
 	parser.Stderr = logFile
 	executable, _ := os.Executable()
 	environment := append(os.Environ(), "DFS_INGEST="+executable+" ingest")
+	var source *exec.Cmd
+	remoteDir, remote := feed.remoteDecoder()
+	if remote { // the node decompresses and decodes (the parser script calls remote-decode): there is no pcap on stdin
+		environment = append(environment, feed.remoteEnvironment(remoteDir, pcap)...)
+	} else {
+		source = feed.remoteCommand("cat " + shellQuote(pcap))
+		source.Stderr = logFile
+	}
 	for key, value := range feed.Parser.Env {
 		environment = append(environment, key+"="+value)
 	}
@@ -321,32 +328,38 @@ func (store *Store) runPipeline(feedName, day, mode string, extraEnv map[string]
 	if capture {
 		parser.Stdout = &captured
 	}
-	pipeReader, pipeWriter, err := os.Pipe()
-	if err != nil {
-		return nil, err
-	}
-	source.Stdout, parser.Stdin = pipeWriter, pipeReader
-	if err := source.Start(); err != nil {
+	if source != nil {
+		pipeReader, pipeWriter, err := os.Pipe()
+		if err != nil {
+			return nil, err
+		}
+		source.Stdout, parser.Stdin = pipeWriter, pipeReader
+		if err := source.Start(); err != nil {
+			pipeReader.Close()
+			pipeWriter.Close()
+			return nil, err
+		}
+		pipeWriter.Close() // the parser owns the read end; when it exits the source gets SIGPIPE
+		if err := parser.Start(); err != nil {
+			pipeReader.Close()
+			_ = source.Process.Kill()
+			_ = source.Wait()
+			return nil, err
+		}
 		pipeReader.Close()
-		pipeWriter.Close()
+	} else if err := parser.Start(); err != nil {
 		return nil, err
 	}
-	pipeWriter.Close() // the parser owns the read end; when it exits the source gets SIGPIPE
-	if err := parser.Start(); err != nil {
-		pipeReader.Close()
-		_ = source.Process.Kill()
-		_ = source.Wait()
-		return nil, err
-	}
-	pipeReader.Close()
 	parserErr := parser.Wait()
-	sourceDone := make(chan error, 1)
-	go func() { sourceDone <- source.Wait() }()
-	select {
-	case <-sourceDone:
-	case <-time.After(15 * time.Second):
-		_ = source.Process.Kill()
-		<-sourceDone
+	if source != nil {
+		sourceDone := make(chan error, 1)
+		go func() { sourceDone <- source.Wait() }()
+		select {
+		case <-sourceDone:
+		case <-time.After(15 * time.Second):
+			_ = source.Process.Kill()
+			<-sourceDone
+		}
 	}
 	if parserErr != nil {
 		tail, _ := os.ReadFile(logPath)
