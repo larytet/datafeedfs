@@ -7,6 +7,7 @@
  * zero when the level does not exist; a Q row is written when any of the top N levels changes.
  * With --events a record is an EventRecord (44 bytes): every order message of the chosen symbols as it came, no book (see EventRecord for the fields).
  *        xz -dc day.pcap.xz | itch_tob --list-symbols      prints the symbols of the day's stock directory, one per line, then stops
+ * With --noii (ITCH only) a record is a NoiiRecord (48 bytes): the Net Order Imbalance Indicator messages ('I') of the chosen symbols, for every cross type (see NoiiRecord); no book is kept.
  * Duplicate packets (A/B feeds, retransmits) are dropped by MoldUDP64 sequence number.
  * --protocol pitch decodes Cboe US equities PITCH (EDGA, EDGX, BYX, BZX) instead: little-endian Sequenced Unit Headers, several units each with its own
  * sequence number, which is dropped when a packet repeats. The record's seq is (unit << 32 | unit sequence). PITCH has no symbol directory: --list-symbols reads add
@@ -44,6 +45,17 @@ typedef struct {    /* --events: one order message */
     uint8_t type;       /* 'A' add, 'E' execute at the order price, 'C' execute at another price, 'X' cancel, 'D' delete, 'U' replace, 'P' non-displayed trade, 'Q' cross */
     uint8_t side;       /* 'B', 'S', or 0 for 'Q' */
 } EventRecord;
+typedef struct {    /* --noii: one Net Order Imbalance Indicator message */
+    uint64_t itch_ns, seq;
+    uint64_t paired;    /* shares matched at the current reference price */
+    uint64_t imbalance; /* shares not paired at the current reference price */
+    uint32_t far_px;    /* 1/10000 dollar: clearing price at which the crossing book would match (0 when not applicable) */
+    uint32_t near_px;   /* clearing price of the continuous book plus the cross orders */
+    uint32_t ref_px;    /* the price the paired shares are calculated at */
+    uint16_t sym;
+    uint8_t cross;      /* 'O' opening, 'C' closing, 'H' halt / IPO, 'A' extended trading close */
+    uint8_t direction;  /* imbalance direction: 'B' buy, 'S' sell, 'N' none, 'O' insufficient orders to calculate */
+} NoiiRecord;
 #pragma pack(pop)
 
 #define MAX_DEPTH 64
@@ -67,6 +79,7 @@ static Order *table;
 static uint64_t table_mask, table_count, table_capacity;
 static int table_bits = 22;
 static int events_mode;     /* --events: EventRecord per order message, no book rows */
+static int noii_mode;       /* --noii: NoiiRecord per imbalance message, no book */
 static int depth;           /* 0: top-of-book Record; otherwise the number of levels per side */
 static FILE *out;
 static int list_mode, stop_requested;
@@ -170,6 +183,12 @@ static void fill_depth(const Book *book, uint32_t *destination) {
     }
 }
 
+static void emit_noii(uint16_t sym, uint64_t paired, uint64_t imbalance, uint32_t far_px, uint32_t near_px, uint32_t ref_px, uint8_t cross, uint8_t direction) {
+    NoiiRecord record = {cur_itch_ns, cur_seq, paired, imbalance, far_px, near_px, ref_px, sym, cross, direction};
+    fwrite(&record, sizeof record, 1, out);
+    rows_written++;
+}
+
 static void emit_event(uint8_t type, uint16_t sym, uint64_t ref, uint64_t new_ref, uint8_t side, uint32_t px, uint32_t shares) {
     if (!events_mode) return;
     EventRecord record = {cur_itch_ns, cur_seq, ref, new_ref, px, shares, sym, type, side};
@@ -243,7 +262,14 @@ static void handle_message(const uint8_t *m, int length) {
         }
         return;
     }
+    if (noii_mode && m[0] != 'R' && m[0] != 'I') return;
     switch (m[0]) {
+    case 'I': {   /* Net Order Imbalance Indicator, 50 bytes: paired 11, imbalance 19, direction 27, stock 28, far 36, near 40, reference 44, cross type 48 */
+        int sym = locate_to_symbol[be16(m + 1)];
+        if (sym < 0 || length < 50) return;
+        emit_noii((uint16_t)sym, be64(m + 11), be64(m + 19), be32(m + 36), be32(m + 40), be32(m + 44), m[48], m[27]);
+        break;
+    }
     case 'R': {
         if (length < 19) return;
         char name[9]; memcpy(name, m + 11, 8); name[8] = 0;
@@ -510,6 +536,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--table-bits") && i + 1 < argc) table_bits = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--depth") && i + 1 < argc) depth = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--events")) events_mode = 1;
+        else if (!strcmp(argv[i], "--noii")) noii_mode = 1;
         else if (!strcmp(argv[i], "--protocol") && i + 1 < argc) {
             const char *name = argv[++i];
             if (!strcmp(name, "pitch")) pitch = 1;
@@ -518,6 +545,7 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "bad argument %s\n", argv[i]); return 1; }
     }
     if (depth < 0 || depth > MAX_DEPTH) { fprintf(stderr, "--depth must be between 0 and %d\n", MAX_DEPTH); return 1; }
+    if (noii_mode && (events_mode || depth || pitch)) { fprintf(stderr, "--noii is exclusive with --events, --depth and --protocol pitch\n"); return 1; }
     if (events_mode && depth) { fprintf(stderr, "--events and --depth are exclusive\n"); return 1; }
     if (!list_mode && ((!symbols_arg && !symbols_file) || !out_path)) { fprintf(stderr, "usage: itch_tob (--symbols A,B | --symbols-file F) --out file|- [--port N]\n"); return 1; }
     if (symbols_arg) {

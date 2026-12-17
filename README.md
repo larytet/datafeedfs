@@ -11,10 +11,11 @@ and with a script that parses and filters the pcap stream down to the requested 
 /tick/SPY/2026-11-20.parquet     tick-to-tick best bid / ask and trades of SPY on that day (one .parquet and one .csv per trading day found on the ssh host)
 /orderbook/SPY/2026-11-20.parquet  the top N price levels per side (N = `[orderbook] depth`, default 5), a row whenever one changes, and trades
 /stream/SPY/2026-11-20.parquet   every order message of the day (add, execute, cancel, delete, replace, trade, cross), no book
+/noii/SPY/2026-11-20.parquet     the Net Order Imbalance Indicator messages of the opening, closing and halt crosses (Nasdaq ITCH only)
 /.status                         JSON: running and pending extractions, failures
 ```
 
-Every file also exists as `.csv`. The three kinds are extracted by separate passes, so you pay for depth or for the raw stream only when you read it.
+Every file also exists as `.csv`. The four kinds are extracted by separate passes, so you pay for depth or for the raw stream only when you read it.
 
 **tick**: each row is an event in feed order: `timestamp` (exchange time as UTC), `event` (`Q` best bid/ask changed,
 `T` trade, `X` cross), `bid`, `bid_size`, `ask`, `ask_size` (the book at that moment, for a trade the book as it was before it),
@@ -28,6 +29,8 @@ Level 1 is the best price; a level that does not exist is `NaN` / 0. A `Q` row i
 **stream**: the order messages as they came, for the symbol: `timestamp, event, seq, ref, new_ref, side, price, shares`.
 `event` is `A` add, `E` execute at the order's price, `C` execute at another price (`price` is the execution price), `X` cancel (`shares` cancelled), `D` delete (`shares` remaining before it),
 `U` replace (`ref` the old order, `new_ref` the new one, `price` and `shares` the new ones), `P` non-displayed trade, `Q` cross. `ref` is 0 for `P` and `Q`; `side` is `B` or `S`.
+**noii**: the imbalance messages Nasdaq publishes about every second before the opening and the closing cross, for the symbol: `timestamp, cross, direction, paired_shares, imbalance_shares, reference_price, near_price, far_price, seq`. `cross` is `O` opening, `C` closing, `H` halt or IPO, `A` extended trading close; `direction` is `B` buy imbalance, `S` sell, `N` none, `O` insufficient orders to calculate. `paired_shares` match at `reference_price`, `imbalance_shares` do not; `near_price` is the clearing price of the continuous book plus the cross orders, `far_price` that of the cross orders only (NaN when not applicable). The closing cross is the rows after 15:50. The Cboe PITCH parser has no such kind.
+
 Replaying the stream rebuilds the full book at any depth and lets you model queue position. Orders are tracked from the start of the pcap, so a pcap that starts mid-session misses the orders placed before it.
 
 ## Feeds (one directory per venue feed)
@@ -118,7 +121,7 @@ ls ~/mnt/datafeed/tick/SPY
 head -5 ~/mnt/datafeed/tick/SPY/2026-11-20.csv        # the parquet file opens in any parquet reader
 fusermount -u ~/mnt/datafeed
 datafeedfs-go prefetch config.toml 2026-11-20 AAPL MSFT NVDA     # one pass for all three (tick files)
-datafeedfs-go prefetch --kind orderbook config.toml 2026-11-20 AAPL    # or --kind stream
+datafeedfs-go prefetch --kind orderbook config.toml 2026-11-20 AAPL    # or --kind stream, noii
 ```
 
 Requirements (without Docker): Go, FUSE (`fusermount`), `gcc` (the parser builds `parsers/itch_tob` on first use), `xz` (5.4 or newer decompresses on all cores)
@@ -164,7 +167,7 @@ and passwordless ssh from the host to the machine that stores the pcap files.
 6. **Check it**
    ```
    mountpoint ~/datafeed                # "is a mountpoint"
-   ls ~/datafeed                        # tick  orderbook  stream
+   ls ~/datafeed                        # tick  orderbook  stream  noii
    ls ~/datafeed/tick | head            # symbols
    ls ~/datafeed/tick/SPY               # one .parquet and one .csv per trading day
    cat ~/datafeed/.status               # running / pending extractions and failures
@@ -190,7 +193,7 @@ and passwordless ssh from the host to the machine that stores the pcap files.
     docker run --rm datafeedfs-go-test
     ```
 
-One-off commands run without a mount: `docker compose ... run --rm datafeedfs days | symbols [DAY] | prefetch [--kind tick|orderbook|stream] DAY SYMBOL...`.
+One-off commands run without a mount: `docker compose ... run --rm datafeedfs days | symbols [DAY] | prefetch [--kind tick|orderbook|stream|noii] DAY SYMBOL...`.
 
 How it works in a container: the container needs `--device /dev/fuse`, `SYS_ADMIN` and no AppArmor / SELinux label (`docker-compose.yml` sets these). The mount reaches the host through `rshared`
 bind propagation, so the host directory must be on a shared mount (the default on systemd hosts), and the filesystem is mounted with `allow_other`. The cache is the `cache` volume (`/cache`).
@@ -313,7 +316,7 @@ Traces: a span `pass` per extraction pass (`kind`, `day`, `symbols.requested`, `
 | `DFS_PCAP_NAME` | file name on the host, to pick the decompressor |
 | `DFS_REMOTE` | set only with `remote_parse = true`: stdin is empty and the script calls `"$DFS_SELF" remote-decode -- ITCH_TOB_ARGS` (with `--symbols-file FILE` to send the symbols) instead of decompressing and decoding; `DFS_SELF`, `DFS_REMOTE_SSH`, `DFS_REMOTE_DIR`, `DFS_PCAP` are set for it. A parser opts in by mentioning `DFS_REMOTE` in its file |
 | `DFS_SYMBOLS_FILE` | extract: symbols to keep, one per line |
-| `DFS_KIND` | optional: `tick` (default), `orderbook` or `stream`, see above |
+| `DFS_KIND` | optional: `tick` (default), `orderbook`, `stream` or `noii`, see above |
 | `DFS_DEPTH` | optional: levels per side of the `orderbook` kind (default 5; datafeedfs sets it from `[orderbook] depth`) |
 | `DFS_OUT_DIR` | extract: write `<SYMBOL>/<DFS_DATE>.parquet` here (symbols with no activity: no file, served as an empty table) |
 | `DFS_PORT` | optional: decode only this UDP destination port (default: all ports in the pcap) |

@@ -7,20 +7,21 @@ import (
 	"github.com/parquet-go/parquet-go"
 )
 
-// Kinds of file the filesystem serves: /tick/<SYMBOL>/<day>.parquet, /orderbook/<SYMBOL>/<day>.parquet and /stream/<SYMBOL>/<day>.parquet.
+// Kinds of file the filesystem serves: /tick/<SYMBOL>/<day>.parquet, /orderbook/<SYMBOL>/<day>.parquet, /stream/<SYMBOL>/<day>.parquet and /noii/<SYMBOL>/<day>.parquet.
 const (
 	kindTick      = "tick"
 	kindOrderbook = "orderbook"
 	kindStream    = "stream"
+	kindNOII      = "noii" // Nasdaq Net Order Imbalance Indicator messages (opening, closing and halt crosses)
 
 	defaultDepth = 5
 	maxDepth     = 64 // the limit of itch_tob --depth
 )
 
-var kinds = []string{kindTick, kindOrderbook, kindStream}
+var kinds = []string{kindTick, kindOrderbook, kindStream, kindNOII}
 
 func validKind(kind string) bool {
-	return kind == kindTick || kind == kindOrderbook || kind == kindStream
+	return kind == kindTick || kind == kindOrderbook || kind == kindStream || kind == kindNOII
 }
 
 // OrderEvent is one row of a stream file: an order message of the feed as it came, no book.
@@ -37,6 +38,23 @@ type OrderEvent struct {
 	Side      string  `parquet:"side,dict"`
 	Price     float64 `parquet:"price"`
 	Shares    int32   `parquet:"shares"`
+}
+
+// NOII is one row of a noii file: a Net Order Imbalance Indicator message of a Nasdaq cross. Nasdaq sends them about every second before
+// the opening and the closing cross, so the closing imbalance and the indicated clearing price are the rows of the last ten minutes of the day.
+// cross: O opening, C closing, H halt or IPO, A extended trading close. direction: B buy imbalance, S sell, N none, O insufficient orders.
+// paired_shares are matched at reference_price; imbalance_shares are not. near_price is the clearing price of the continuous book plus the
+// cross orders, far_price that of the crossing orders only (NaN when not applicable).
+type NOII struct {
+	Timestamp       int64   `parquet:"timestamp,timestamp(nanosecond)"`
+	Cross           string  `parquet:"cross,dict"`
+	Direction       string  `parquet:"direction,dict"`
+	PairedShares    int64   `parquet:"paired_shares"`
+	ImbalanceShares int64   `parquet:"imbalance_shares"`
+	ReferencePrice  float64 `parquet:"reference_price"`
+	NearPrice       float64 `parquet:"near_price"`
+	FarPrice        float64 `parquet:"far_price"`
+	Seq             uint64  `parquet:"seq"`
 }
 
 // orderbookType builds the row type of an orderbook file with the given number of levels per side. Columns, in order:
@@ -75,6 +93,8 @@ func schemaFor(kind string, depth int) *parquet.Schema {
 		return parquet.SchemaOf(reflect.New(orderbookType(depth)).Elem().Interface())
 	case kindStream:
 		return parquet.SchemaOf(OrderEvent{})
+	case kindNOII:
+		return parquet.SchemaOf(NOII{})
 	}
 	return parquet.SchemaOf(Tick{})
 }

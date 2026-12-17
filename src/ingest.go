@@ -17,6 +17,7 @@ import (
 const (
 	recordSize         = 43 // itch_tob Record: itch_ns, seq, bid_px, bid_sz, ask_px, ask_sz, trade_px, trade_sz (u32), sym u16, event u8
 	eventRecordSize    = 44 // itch_tob --events EventRecord: itch_ns, seq, ref, new_ref u64, px, shares u32, sym u16, type u8, side u8
+	noiiRecordSize     = 48 // itch_tob --noii NoiiRecord: itch_ns, seq, paired, imbalance u64, far_px, near_px, ref_px u32, sym u16, cross u8, direction u8
 	depthHeaderSize    = 27 // itch_tob --depth DepthHeader: itch_ns, seq u64, trade_px, trade_sz u32, sym u16, event u8; then 4*depth u32 levels
 	flushRows          = 50000
 	maxBufferedBytes   = 512 << 20
@@ -79,6 +80,22 @@ func tickDecoder(midnight int64) func([]byte) Tick {
 			TradePrice: price(binary.LittleEndian.Uint32(record[32:36])),
 			TradeSize:  int32(binary.LittleEndian.Uint32(record[36:40])),
 			Seq:        binary.LittleEndian.Uint64(record[8:16]),
+		}
+	}
+}
+
+func noiiDecoder(midnight int64) func([]byte) NOII {
+	return func(record []byte) NOII {
+		return NOII{
+			Timestamp:       int64(binary.LittleEndian.Uint64(record[0:8])) + midnight,
+			Cross:           string(record[46:47]),
+			Direction:       string(record[47:48]),
+			PairedShares:    int64(binary.LittleEndian.Uint64(record[16:24])),
+			ImbalanceShares: int64(binary.LittleEndian.Uint64(record[24:32])),
+			ReferencePrice:  price(binary.LittleEndian.Uint32(record[40:44])),
+			NearPrice:       price(binary.LittleEndian.Uint32(record[36:40])),
+			FarPrice:        price(binary.LittleEndian.Uint32(record[32:36])),
+			Seq:             binary.LittleEndian.Uint64(record[8:16]),
 		}
 	}
 }
@@ -191,7 +208,7 @@ func readSymbols(path string) ([]string, error) {
 }
 
 // Ingest reads itch_tob records from input and writes outDir/<SYMBOL>/<day>.parquet for every symbol that has rows.
-// kind tick reads top-of-book records, orderbook reads itch_tob --depth N records, stream reads itch_tob --events records.
+// kind tick reads top-of-book records, orderbook reads itch_tob --depth N records, stream reads itch_tob --events records, noii reads itch_tob --noii records.
 func Ingest(day, symbolsPath, outDir, kind string, depth int, input io.Reader) (rows int64, symbolsWithData int, err error) {
 	raiseOpenFileLimit()
 	if !validKind(kind) {
@@ -215,6 +232,8 @@ func Ingest(day, symbolsPath, outDir, kind string, depth int, input io.Reader) (
 		rowBytes = size
 	case kindStream:
 		size = eventRecordSize
+	case kindNOII:
+		size = noiiRecordSize
 	}
 	maxBufferedRows := maxBufferedBytes / rowBytes
 	writers := make(map[uint16]sink)
@@ -236,6 +255,8 @@ func Ingest(day, symbolsPath, outDir, kind string, depth int, input io.Reader) (
 			return &bookSink{file: file, writer: writer, depth: depth, size: size, midnight: midnight}, nil
 		case kindStream:
 			return newTypedSink(file, []parquet.WriterOption{compression, parquet.PageBufferSize(64 << 10)}, eventDecoder(midnight)), nil
+		case kindNOII:
+			return newTypedSink(file, []parquet.WriterOption{compression, parquet.PageBufferSize(64 << 10)}, noiiDecoder(midnight)), nil
 		}
 		return newTypedSink(file, []parquet.WriterOption{compression, parquet.PageBufferSize(64 << 10)}, tickDecoder(midnight)), nil
 	}
@@ -251,6 +272,9 @@ func Ingest(day, symbolsPath, outDir, kind string, depth int, input io.Reader) (
 	symbolOffset := 40 // the sym field of the record
 	if kind == kindOrderbook {
 		symbolOffset = 24
+	}
+	if kind == kindNOII {
+		symbolOffset = 44
 	}
 	reader := bufio.NewReaderSize(input, 4<<20)
 	record := make([]byte, size)

@@ -42,6 +42,9 @@ func syntheticStory() [][]byte {
 	add := func(locate uint16, symbol string, nanos int64, reference uint64, side byte, shares, price uint32) []byte {
 		return join(itchHeader('A', locate, nanos), be64(reference), []byte{side}, be32(shares), symbolField(symbol), be32(price))
 	}
+	noii := func(locate uint16, symbol string, nanos int64, paired, imbalance uint64, direction byte, far, near, reference uint32, cross byte) []byte {
+		return join(itchHeader('I', locate, nanos), be64(paired), be64(imbalance), []byte{direction}, symbolField(symbol), be32(far), be32(near), be32(reference), []byte{cross, 'L'})
+	}
 	return [][]byte{
 		directory(1, "AAA"), directory(2, "BBB"), directory(3, "CCC"), directory(4, "DDD"),
 		add(1, "AAA", at(1), 1, 'B', 100, 100000),
@@ -57,7 +60,9 @@ func syntheticStory() [][]byte {
 		add(4, "DDD", at(10), 11, 'B', 20, 199900),
 		add(4, "DDD", at(11), 12, 'S', 5, 200100),
 		add(4, "DDD", at(12), 13, 'S', 7, 200200),
-		join(itchHeader('X', 4, at(13)), be64(11), be32(5)), // cancel 5 of the 20 at the second bid level
+		join(itchHeader('X', 4, at(13)), be64(11), be32(5)),                  // cancel 5 of the 20 at the second bid level
+		noii(1, "AAA", at(14), 5000, 1200, 'B', 100100, 100200, 100000, 'C'), // closing imbalance of AAA
+		noii(2, "BBB", at(15), 0, 300, 'S', 0, 199900, 200000, 'O'),          // opening imbalance of BBB, no far price
 	}
 }
 
@@ -297,4 +302,55 @@ func TestParserOrderbookAndStream(t *testing.T) {
 	if err != nil || len(ddd) != 5 || ddd[4].Event != "X" || ddd[4].Ref != 11 || ddd[4].Shares != 5 || ddd[4].Seq != 17 {
 		t.Fatalf("DDD stream: %+v err %v", ddd, err)
 	}
+}
+
+func TestParserNOII(t *testing.T) {
+	for _, tool := range []string{"gcc", "bash"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is required", tool)
+		}
+	}
+	directory := t.TempDir()
+	binary := filepath.Join(directory, "datafeedfs-go")
+	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, output)
+	}
+	symbolsFile := filepath.Join(directory, "symbols.txt")
+	os.WriteFile(symbolsFile, []byte("AAA\nBBB\nCCC\nDDD\n"), 0o644)
+	runParser(t, binary, "extract", kindNOII, filepath.Join(directory, "noii"), symbolsFile)
+	day := "2026-11-20.parquet"
+	aaa, err := parquet.ReadFile[NOII](filepath.Join(directory, "noii", "AAA", day))
+	if err != nil || len(aaa) != 1 {
+		t.Fatalf("AAA noii: %+v err %v", aaa, err)
+	}
+	if got := aaa[0]; got.Cross != "C" || got.Direction != "B" || got.PairedShares != 5000 || got.ImbalanceShares != 1200 || !sameFloat(got.ReferencePrice, 10.0) ||
+		!sameFloat(got.NearPrice, 10.02) || !sameFloat(got.FarPrice, 10.01) || got.Seq != 18 || got.Timestamp != openNanos+14*1_000_000+midnightOf(t, "2026-11-20") {
+		t.Errorf("AAA noii row: %+v", got)
+	}
+	bbb, err := parquet.ReadFile[NOII](filepath.Join(directory, "noii", "BBB", day))
+	if err != nil || len(bbb) != 1 || bbb[0].Cross != "O" || bbb[0].Direction != "S" || bbb[0].PairedShares != 0 || bbb[0].ImbalanceShares != 300 || !math.IsNaN(bbb[0].FarPrice) {
+		t.Fatalf("BBB noii: %+v err %v", bbb, err)
+	}
+	csvPath := filepath.Join(directory, "AAA.csv")
+	if err := WriteCSV(filepath.Join(directory, "noii", "AAA", day), csvPath); err != nil {
+		t.Fatal(err)
+	}
+	if content, _ := os.ReadFile(csvPath); !strings.HasPrefix(string(content), "timestamp,cross,direction,paired_shares,imbalance_shares,reference_price,near_price,far_price,seq\n") ||
+		!strings.Contains(string(content), ",C,B,5000,1200,10,10.02,10.01,18") {
+		t.Errorf("noii csv:\n%s", content)
+	}
+	for _, symbol := range []string{"CCC", "DDD"} {
+		if _, err := os.Stat(filepath.Join(directory, "noii", symbol)); err == nil {
+			t.Errorf("%s has no imbalance message and must not get a file", symbol)
+		}
+	}
+}
+
+func midnightOf(t *testing.T, day string) int64 {
+	t.Helper()
+	nanos, err := midnightUnixNanos(day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return nanos
 }

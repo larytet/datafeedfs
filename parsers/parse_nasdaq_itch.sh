@@ -10,6 +10,7 @@
 #                              tick       tick-to-tick best bid and ask, and trades
 #                              orderbook  the top DFS_DEPTH levels per side (default 5), a row whenever any of them changes, and trades
 #                              stream     every order message as it came (add, execute, cancel, delete, replace, trade, cross), no book
+#                              noii       the Net Order Imbalance Indicator messages (opening, closing and halt crosses); Nasdaq ITCH only
 #           DFS_DEPTH        optional: levels per side of the orderbook kind (default 5)
 #           DFS_PORT         optional UDP destination port of the feed (default: any port in the pcap)
 #           DFS_PROTOCOL     optional: itch (default) or pitch (Cboe US equities); parse_cboe_pitch.sh sets it
@@ -40,6 +41,7 @@ case "${DFS_KIND:-tick}" in
     tick) decoder_args=(); ingest_args=() ;;
     orderbook) decoder_args=(--depth "${DFS_DEPTH:-5}"); ingest_args=(--kind orderbook --depth "${DFS_DEPTH:-5}") ;;
     stream) decoder_args=(--events); ingest_args=(--kind stream) ;;
+    noii) decoder_args=(--noii); ingest_args=(--kind noii) ;;
     *) echo "unknown DFS_KIND $DFS_KIND" >&2; exit 1 ;;
 esac
 read -ra ingest <<< "${DFS_INGEST:-datafeedfs-go ingest}"

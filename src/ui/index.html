@@ -242,7 +242,7 @@ tr:last-child td{border-bottom:0}
     <div class="row2">
       <section class="card ch"><header><h3>Network received</h3><span class="now" id="now-net"></span></header><div class="plot" id="c-net" data-testid="chart-net"></div><div class="stats" id="st-net"></div></section>
       <section class="card ch"><header><h3>Cache hit ratio</h3><span class="now" id="now-hit"></span></header><div class="plot" id="c-hit" data-testid="chart-hit"></div><div class="stats" id="st-hit"></div></section>
-      <section class="card ch"><header><h3>Recent pass durations</h3><span class="now" id="now-dur"></span></header><div class="plot" id="c-dur" data-testid="chart-dur"></div><div class="legend"><span><i style="background:var(--c1)"></i>tick</span><span><i style="background:var(--c2)"></i>orderbook</span><span><i style="background:var(--c3)"></i>stream</span><span><i style="background:var(--bad)"></i>failed</span></div></section>
+      <section class="card ch"><header><h3>Recent pass durations</h3><span class="now" id="now-dur"></span></header><div class="plot" id="c-dur" data-testid="chart-dur"></div><div class="legend"><span><i style="background:var(--c1)"></i>tick</span><span><i style="background:var(--c2)"></i>orderbook</span><span><i style="background:var(--c3)"></i>stream</span><span><i style="background:var(--c4)"></i>noii</span><span><i style="background:var(--bad)"></i>failed</span></div></section>
       <section class="card ch"><header><h3>Cache writes</h3><span class="now" id="now-dsk"></span></header><div class="plot" id="c-dsk" data-testid="chart-dsk"></div><div class="stats" id="st-dsk"></div></section>
     </div>
     <section class="card">
@@ -632,7 +632,7 @@ function drawCharts(){
     $('now-hit').textContent=b?b.last.toFixed(0)+' %':'no reads yet';$('st-hit').textContent=b?'avg '+b.avg.toFixed(0)+' % · min '+b.min.toFixed(0)+' % (reads served without a pass; gaps have no reads)':'Reads served from the cache divided by all reads; gaps are intervals with no reads.';
     $('now-dsk').textContent=c?c.last.toFixed(1)+' MB/s':'';$('st-dsk').textContent=c?'avg '+c.avg.toFixed(1)+' · p95 '+c.p95.toFixed(1)+' MB/s of parquet moved into the cache':'';
     var passes=MT.passes.slice().reverse(),max=passes.reduce(function(m,p){return Math.max(m,p.seconds)},0),minutes=max>=120,unit=minutes?'min':'s';
-    bars($('c-dur'),passes.map(function(p){return minutes?p.seconds/60:p.seconds}),passes.map(function(p){return p.status==='failed'?'f6':'f'+({tick:1,orderbook:2,stream:3}[p.kind]||5)}),passes.map(function(p){return p.day.slice(5)}),unit);
+    bars($('c-dur'),passes.map(function(p){return minutes?p.seconds/60:p.seconds}),passes.map(function(p){return p.status==='failed'?'f6':'f'+({tick:1,orderbook:2,stream:3,noii:4}[p.kind]||5)}),passes.map(function(p){return p.day.slice(5)}),unit);
     var sorted=MT.passes.map(function(p){return p.seconds}).sort(function(x,y){return x-y});$('now-dur').textContent=sorted.length?'median '+dur(sorted[Math.floor(sorted.length/2)]):'';
     $('done').innerHTML=MT.passes.length?MT.passes.map(function(p){return '<tr><td class="mono">'+esc(fk(p)+' '+p.day)+'</td><td class="num">'+p.symbols+'</td><td class="num">'+dur(p.seconds)+'</td><td><span class="pill '+(p.status==='ok'?'good':'bad')+'">'+esc(p.status)+'</span></td><td>'+clock(p.finished_ms)+'</td></tr>'}).join(''):'<tr><td colspan="5" class="empty">No pass has finished since the start.</td></tr>';
     $('upd-p').textContent=when;

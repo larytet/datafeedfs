@@ -18,7 +18,7 @@ const usage = `usage: datafeedfs-go <command>
   mount [--allow-other] CONFIG MOUNTPOINT   mount the filesystem (foreground until unmounted)
   serve CONFIG                              run only the web console (needs [ui] listen), without mounting
   prefetch [--feed F] [--kind K] CONFIG DAY SYMBOL...
-                                            extract symbols for a day into the cache without mounting; K is tick (default), orderbook or stream
+                                            extract symbols for a day into the cache without mounting; K is tick (default), orderbook, stream or noii
   symbols [--feed F] CONFIG [DAY]           print the symbols of a day (default: newest)
   days [--feed F] CONFIG                    print the trading days available on the ssh host
   feeds CONFIG                              print the configured feeds and the pcap path of each
@@ -57,7 +57,7 @@ func run(command string, arguments []string) error {
 		return nodeDecode(arguments)
 	case "ingest":
 		flags := flag.NewFlagSet("ingest", flag.ExitOnError)
-		kind := flags.String("kind", kindTick, "tick, orderbook or stream")
+		kind := flags.String("kind", kindTick, "tick, orderbook, stream or noii")
 		depth := flags.Int("depth", defaultDepth, "orderbook: price levels per side")
 		flags.Parse(arguments)
 		if flags.NArg() != 3 {
@@ -117,11 +117,11 @@ func run(command string, arguments []string) error {
 		return nil
 	case "prefetch":
 		flags := flag.NewFlagSet("prefetch", flag.ExitOnError)
-		kind := flags.String("kind", kindTick, "tick, orderbook or stream")
+		kind := flags.String("kind", kindTick, "tick, orderbook, stream or noii")
 		feed := flags.String("feed", "", "feed name ([feeds.NAME]); required when the configuration has feeds")
 		flags.Parse(arguments)
 		if flags.NArg() < 3 || !validKind(*kind) {
-			return fmt.Errorf("prefetch [--kind tick|orderbook|stream] CONFIG DAY SYMBOL...")
+			return fmt.Errorf("prefetch [--kind tick|orderbook|stream|noii] CONFIG DAY SYMBOL...")
 		}
 		store, err := openStore(flags.Arg(0))
 		if err != nil {
