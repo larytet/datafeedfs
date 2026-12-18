@@ -354,3 +354,34 @@ func midnightOf(t *testing.T, day string) int64 {
 	}
 	return nanos
 }
+
+// An imbalance message must not put a record into the tick, orderbook or stream output: its record is longer, and every record after it would be misaligned.
+func TestDecoderRecordStreamHasOneRecordSize(t *testing.T) {
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is required")
+	}
+	directory := t.TempDir()
+	decoder := filepath.Join(directory, "itch_tob")
+	if output, err := exec.Command("gcc", "-O2", "-o", decoder, "../parsers/itch_tob.c").CombinedOutput(); err != nil {
+		t.Fatalf("gcc: %v\n%s", err, output)
+	}
+	for name, test := range map[string]struct {
+		args []string
+		size int
+	}{
+		"tick":      {nil, recordSize},
+		"stream":    {[]string{"--events"}, eventRecordSize},
+		"orderbook": {[]string{"--depth", "2"}, depthHeaderSize + 16*2},
+		"noii":      {[]string{"--noii"}, noiiRecordSize},
+	} {
+		command := exec.Command(decoder, append([]string{"--symbols", "AAA,BBB,CCC,DDD", "--out", "-"}, test.args...)...)
+		command.Stdin = bytes.NewReader(syntheticPcap(0))
+		output, err := command.Output()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(output) == 0 || len(output)%test.size != 0 {
+			t.Errorf("%s: %d bytes is not a whole number of %d-byte records", name, len(output), test.size)
+		}
+	}
+}

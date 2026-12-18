@@ -266,7 +266,7 @@ static void handle_message(const uint8_t *m, int length) {
     switch (m[0]) {
     case 'I': {   /* Net Order Imbalance Indicator, 50 bytes: paired 11, imbalance 19, direction 27, stock 28, far 36, near 40, reference 44, cross type 48 */
         int sym = locate_to_symbol[be16(m + 1)];
-        if (sym < 0 || length < 50) return;
+        if (!noii_mode || sym < 0 || length < 50) return;   /* the imbalance records are 48 bytes: written into any other kind they misalign every record after the first one (the feed sends them from 09:25) */
         emit_noii((uint16_t)sym, be64(m + 11), be64(m + 19), be32(m + 36), be32(m + 40), be32(m + 44), m[48], m[27]);
         break;
     }
